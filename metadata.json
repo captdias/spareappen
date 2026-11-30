@@ -1,0 +1,6 @@
+{
+  "name": "MobilMålet",
+  "description": "Spar til ny mobil med frivillige husoppgaver.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

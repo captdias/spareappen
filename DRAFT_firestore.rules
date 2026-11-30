@@ -1,0 +1,213 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global catch-all deny
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidJoinCode(code) {
+      return code is string && code.size() == 6 && code.matches('^[A-Z0-9]{6}$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerified() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isValidUserDoc(data) {
+      return data.keys().hasAll(['uid', 'activeFamilyId', 'displayName', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'activeFamilyId', 'displayName', 'createdAt', 'updatedAt'])
+        && isValidId(data.uid)
+        && data.activeFamilyId is string
+        && data.activeFamilyId.size() <= 64
+        && (data.activeFamilyId == '' || isValidId(data.activeFamilyId))
+        && data.displayName is string
+        && data.displayName.size() <= 80
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidJoinCodeDoc(data, code) {
+      return data.keys().hasAll(['code', 'familyId', 'ownerUid', 'createdAt'])
+        && data.keys().hasOnly(['code', 'familyId', 'ownerUid', 'createdAt'])
+        && isValidJoinCode(data.code)
+        && data.code == code
+        && isValidId(data.familyId)
+        && data.familyId.size() <= 64
+        && isValidId(data.ownerUid)
+        && data.createdAt is timestamp;
+    }
+
+    function isValidFamily(data, familyId) {
+      return data.keys().hasAll([
+          'id',
+          'ownerUid',
+          'memberUids',
+          'joinCode',
+          'phoneModel',
+          'targetNok',
+          'earnedSelfNok',
+          'parentPin',
+          'jobs',
+          'history',
+          'notifications',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id',
+          'ownerUid',
+          'memberUids',
+          'joinCode',
+          'phoneModel',
+          'targetNok',
+          'earnedSelfNok',
+          'parentPin',
+          'jobs',
+          'history',
+          'notifications',
+          'createdAt',
+          'updatedAt'
+        ])
+        && isValidId(data.id)
+        && data.id == familyId
+        && data.id.size() <= 64
+        && isValidId(data.ownerUid)
+        && data.memberUids is list
+        && data.memberUids.size() >= 1
+        && data.memberUids.size() <= 6
+        && data.memberUids[0] is string
+        && data.ownerUid in data.memberUids
+        && isValidJoinCode(data.joinCode)
+        && data.phoneModel is string
+        && data.phoneModel.size() >= 1
+        && data.phoneModel.size() <= 80
+        && data.targetNok is number
+        && data.targetNok >= 100
+        && data.targetNok <= 100000
+        && data.earnedSelfNok is number
+        && data.earnedSelfNok >= 0
+        && data.earnedSelfNok <= 200000
+        && data.parentPin is string
+        && data.parentPin.size() == 4
+        && data.parentPin.matches('^[0-9]{4}$')
+        && data.jobs is list
+        && data.jobs.size() <= 40
+        && (data.jobs.size() == 0 || data.jobs[0] is map)
+        && data.history is list
+        && data.history.size() <= 100
+        && (data.history.size() == 0 || data.history[0] is map)
+        && data.notifications is list
+        && data.notifications.size() <= 30
+        && (data.notifications.size() == 0 || data.notifications[0] is map)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    match /users/{userId} {
+      allow get: if isVerified() && isValidId(userId) && request.auth.uid == userId;
+      allow list: if false;
+      allow create: if isVerified()
+        && isValidId(userId)
+        && request.auth.uid == userId
+        && isValidUserDoc(incoming())
+        && incoming().uid == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isVerified()
+        && isValidId(userId)
+        && request.auth.uid == userId
+        && isValidUserDoc(incoming())
+        && incoming().uid == existing().uid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['activeFamilyId', 'displayName', 'updatedAt']);
+      allow delete: if false;
+    }
+
+    match /joinCodes/{code} {
+      allow get: if isVerified() && isValidJoinCode(code);
+      allow list: if false;
+      allow create: if isVerified()
+        && isValidJoinCode(code)
+        && isValidJoinCodeDoc(incoming(), code)
+        && incoming().ownerUid == request.auth.uid
+        && incoming().createdAt == request.time
+        && existsAfter(/databases/$(database)/documents/families/$(incoming().familyId));
+      allow update, delete: if false;
+    }
+
+    match /families/{familyId} {
+      allow list: if false;
+      allow get: if isVerified()
+        && isValidId(familyId)
+        && (request.auth.uid == existing().ownerUid || request.auth.uid in existing().memberUids);
+      allow create: if isVerified()
+        && isValidId(familyId)
+        && isValidFamily(incoming(), familyId)
+        && incoming().ownerUid == request.auth.uid
+        && request.auth.uid in incoming().memberUids
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isVerified()
+        && isValidId(familyId)
+        && isValidFamily(incoming(), familyId)
+        && incoming().ownerUid == existing().ownerUid
+        && incoming().joinCode == existing().joinCode
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          // Action 1: JoinFamily via invite code
+          (
+            !(request.auth.uid in existing().memberUids)
+            && request.auth.uid in incoming().memberUids
+            && incoming().memberUids.size() == existing().memberUids.size() + 1
+            && incoming().memberUids.hasAll(existing().memberUids)
+            && incoming().diff(existing()).affectedKeys().hasOnly(['memberUids', 'updatedAt'])
+          )
+          ||
+          // Action 2: ParentUpdate (ownerUid has full control over goals, history, jobs, notifications)
+          (
+            request.auth.uid == existing().ownerUid
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'phoneModel',
+              'targetNok',
+              'earnedSelfNok',
+              'parentPin',
+              'jobs',
+              'history',
+              'notifications',
+              'updatedAt'
+            ])
+          )
+          ||
+          // Action 3: TeenUpdate (member can only update jobs, notifications, and updatedAt)
+          (
+            request.auth.uid in existing().memberUids
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'jobs',
+              'notifications',
+              'updatedAt'
+            ])
+          )
+        );
+      allow delete: if false;
+    }
+  }
+}
