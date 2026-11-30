@@ -224,13 +224,14 @@ export default function App() {
   const commitState = async (
     updater: (prev: AppState) => AppState,
     mutationScope: 'parent' | 'teen'
-  ) => {
+  ): Promise<boolean> => {
     const nextState = updater(stateRef.current);
     stateRef.current = nextState;
     setState(nextState);
 
     if (isCloudConnected && familySnapshot) {
       try {
+        setSyncError(null);
         if (isCloudOwner && mutationScope === 'parent') {
           await updateFamilyAsParent(familySnapshot.id, nextState);
         } else {
@@ -240,10 +241,16 @@ export default function App() {
             nextState.notifications
           );
         }
-      } catch {
+        return true;
+      } catch (err) {
+        console.error(err);
         setSyncError('Kunne ikke lagre endringen til nettskyen.');
+        return false;
       }
     }
+
+    saveAppState(nextState);
+    return true;
   };
 
   const buildNotification = (
@@ -857,12 +864,12 @@ export default function App() {
     );
   };
 
-  const handleUpdateSettings = (
+  const handleUpdateSettings = async (
     phoneModel: string,
     targetNok: number,
     newPin?: string
-  ) => {
-    void commitState(
+  ): Promise<boolean> => {
+    return commitState(
       (prev) => ({
         ...prev,
         parentPin: newPin ?? prev.parentPin,
@@ -876,8 +883,8 @@ export default function App() {
     );
   };
 
-  const handleClearAllData = () => {
-    if (isCloudConnected && !isCloudOwner) return;
+  const handleClearAllData = async (): Promise<boolean> => {
+    if (isCloudConnected && !isCloudOwner) return false;
 
     triggeredRemindersRef.current.clear();
     lastSeenNotifIdRef.current = null;
@@ -887,7 +894,7 @@ export default function App() {
     setCelebration(null);
     setActivePushBanner(null);
 
-    void commitState(
+    return commitState(
       (prev) => ({
         ...prev,
         goal: {
@@ -902,8 +909,8 @@ export default function App() {
     );
   };
 
-  const handleResetDemoData = () => {
-    if (isCloudConnected && !isCloudOwner) return;
+  const handleResetDemoData = async (): Promise<boolean> => {
+    if (isCloudConnected && !isCloudOwner) return false;
 
     const fresh = createDefaultState();
     triggeredRemindersRef.current.clear();
@@ -915,13 +922,13 @@ export default function App() {
     setActivePushBanner(null);
 
     if (isCloudConnected) {
-      void commitState(() => fresh, 'parent');
-      return;
+      return commitState(() => fresh, 'parent');
     }
 
     const localFresh = resetAppState();
     stateRef.current = localFresh;
     setState(localFresh);
+    return true;
   };
 
   const handleMarkNotificationRead = (id: string) => {
@@ -1569,6 +1576,7 @@ export default function App() {
                 parentPin={state.parentPin}
                 canUnlockParent={canUnlockParent}
                 canManageData={canManageData}
+                syncError={syncError}
                 cloudSyncNode={
                   <CloudSyncPanel
                     user={user}

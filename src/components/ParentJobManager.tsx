@@ -199,7 +199,7 @@ export function ParentJobManager({
                 id="job-payout"
                 type="number"
                 min={10}
-                step={10}
+                step={1}
                 required
                 value={payout}
                 onChange={(e) => setPayout(e.target.value)}
