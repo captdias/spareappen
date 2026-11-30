@@ -831,6 +831,17 @@ export default function App() {
     setEditingJob(null);
   };
 
+  const handlePublishTemplates = (newJobs: Job[]) => {
+    if (newJobs.length === 0) return;
+    void commitState(
+      (prev) => ({
+        ...prev,
+        jobs: [...newJobs, ...prev.jobs].slice(0, 40),
+      }),
+      'parent'
+    );
+  };
+
   const handleDeleteJob = (jobId: string) => {
     void commitState(
       (prev) => ({
@@ -1524,9 +1535,11 @@ export default function App() {
               <div className="space-y-5">
                 <ParentJobManager
                   completedWeeklyCount={completedWeeklyCount}
+                  existingJobTitles={state.jobs.map((j) => j.title)}
                   editingJob={editingJob}
                   onCancelEdit={() => setEditingJob(null)}
                   onSaveJob={handleSaveJob}
+                  onPublishTemplates={handlePublishTemplates}
                   onResetWeeklyJobs={handleResetWeeklyJobs}
                 />
 
