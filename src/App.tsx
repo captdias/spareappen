@@ -822,13 +822,29 @@ export default function App() {
   };
 
   const handleSaveJob = (jobPayload: Job) => {
+    const isNewJob = !stateRef.current.jobs.some((j) => j.id === jobPayload.id);
+    const notif = isNewJob
+      ? buildNotification(
+          'new_jobs',
+          'Nytt oppdrag å velge',
+          `${jobPayload.title} (${formatNok(jobPayload.payoutNok)}) er lagt ut på tavlen.`
+        )
+      : null;
+
+    if (notif) {
+      lastSeenNotifIdRef.current = notif.id;
+    }
+
     void commitState((prev) => {
       const exists = prev.jobs.some((j) => j.id === jobPayload.id);
       return {
         ...prev,
         jobs: exists
           ? prev.jobs.map((j) => (j.id === jobPayload.id ? jobPayload : j))
-          : [jobPayload, ...prev.jobs],
+          : [jobPayload, ...prev.jobs].slice(0, 40),
+        notifications: notif
+          ? [notif, ...prev.notifications].slice(0, 25)
+          : prev.notifications,
       };
     }, 'parent');
     setEditingJob(null);
@@ -836,10 +852,31 @@ export default function App() {
 
   const handlePublishTemplates = (newJobs: Job[]) => {
     if (newJobs.length === 0) return;
+
+    const totalNok = newJobs.reduce((sum, job) => sum + job.payoutNok, 0);
+    const titlesPreview =
+      newJobs
+        .slice(0, 3)
+        .map((job) => job.title)
+        .join(', ') + (newJobs.length > 3 ? ` +${newJobs.length - 3} til` : '');
+
+    const notif = buildNotification(
+      'new_jobs',
+      newJobs.length === 1
+        ? 'Nytt oppdrag å velge'
+        : `${newJobs.length} nye oppdrag å velge`,
+      newJobs.length === 1
+        ? `${newJobs[0].title} (${formatNok(newJobs[0].payoutNok)}) er lagt ut på tavlen.`
+        : `${titlesPreview} (${formatNok(totalNok)} totalt) er lagt ut på tavlen.`
+    );
+
+    lastSeenNotifIdRef.current = notif.id;
+
     void commitState(
       (prev) => ({
         ...prev,
         jobs: [...newJobs, ...prev.jobs].slice(0, 40),
+        notifications: [notif, ...prev.notifications].slice(0, 25),
       }),
       'parent'
     );
@@ -856,6 +893,23 @@ export default function App() {
   };
 
   const handleResetWeeklyJobs = () => {
+    const resetJobs = stateRef.current.jobs.filter(
+      (job) => job.isWeeklyRecurring && job.status === 'completed'
+    );
+    if (resetJobs.length === 0) return;
+
+    const notif = buildNotification(
+      'new_jobs',
+      resetJobs.length === 1
+        ? 'Ukesoppdrag klart igjen'
+        : `${resetJobs.length} ukesoppdrag klare igjen`,
+      resetJobs.length === 1
+        ? `${resetJobs[0].title} (${formatNok(resetJobs[0].payoutNok)}) kan velges på nytt.`
+        : `${resetJobs.length} ukentlige oppdrag er åpnet for en ny uke på tavlen.`
+    );
+
+    lastSeenNotifIdRef.current = notif.id;
+
     void commitState(
       (prev) => ({
         ...prev,
@@ -873,6 +927,7 @@ export default function App() {
               }
             : job
         ),
+        notifications: [notif, ...prev.notifications].slice(0, 25),
       }),
       'parent'
     );
@@ -1029,7 +1084,9 @@ export default function App() {
   };
 
   const handleNotificationClick = (notification: AppNotification) => {
-    if (notification.kind === 'reminder') {
+    if (notification.kind === 'new_jobs') {
+      setActiveTab('board');
+    } else if (notification.kind === 'reminder') {
       setActiveTab(role === 'teen' ? 'mine' : 'approvals');
     } else if (
       notification.kind === 'selected' ||

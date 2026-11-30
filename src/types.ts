@@ -50,6 +50,7 @@ export interface SavingsGoal {
 }
 
 export type NotificationKind =
+  | 'new_jobs'
   | 'selected'
   | 'reminder'
   | 'started'

@@ -137,7 +137,7 @@ export function NotificationBell({
                     Ingen varsler ennå
                   </p>
                   <p className="mt-1 text-xs text-slate-400">
-                    Her dukker meldinger opp når oppgaver velges, varsles eller godkjennes.
+                    Her dukker meldinger opp når nye oppgaver legges ut, velges, varsles eller godkjennes.
                   </p>
                 </div>
               ) : (

@@ -7,6 +7,7 @@ import {
   CalendarCheck2,
   CheckCheck,
   CheckCircle2,
+  ClipboardList,
   Clock,
   MessageSquareWarning,
   PlayCircle,
@@ -34,6 +35,12 @@ interface NotificationsViewProps {
 
 export function renderNotificationKindIcon(kind: AppNotification['kind']) {
   switch (kind) {
+    case 'new_jobs':
+      return (
+        <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-emerald-500/15 text-emerald-400">
+          <ClipboardList className="h-4 w-4" aria-hidden="true" />
+        </div>
+      );
     case 'selected':
       return (
         <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-emerald-500/15 text-emerald-400">
@@ -240,7 +247,7 @@ export function NotificationsView({
             </div>
             <p className="text-sm font-semibold text-white">Ingen varsler ennå</p>
             <p className="mt-1 text-xs text-slate-400 max-w-sm mx-auto leading-relaxed">
-              Her får dere varsler når oppgaver velges, når det er tid for å utføre dem, og når de godkjennes.
+              Her får dere varsler når nye oppgaver legges ut, når oppgaver velges, når de skal utføres, og når de godkjennes.
             </p>
           </div>
         ) : (
