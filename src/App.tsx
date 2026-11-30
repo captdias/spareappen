@@ -88,6 +88,9 @@ export default function App() {
   const [syncError, setSyncError] = useState<string | null>(null);
   const [busyCloudAction, setBusyCloudAction] = useState(false);
 
+  const stateRef = useRef(state);
+  stateRef.current = state;
+
   const lastSeenNotifIdRef = useRef<string | null>(null);
   const lastEarnedRef = useRef<number | null>(null);
   const isInitialSnapshotRef = useRef(true);
@@ -98,6 +101,7 @@ export default function App() {
     user && familySnapshot && user.uid === familySnapshot.ownerUid
   );
   const canUnlockParent = !isCloudConnected || isCloudOwner;
+  const canManageData = isCloudConnected ? isCloudOwner : true;
 
   // Save local fallback state only when not using cloud workspace
   useEffect(() => {
@@ -151,6 +155,7 @@ export default function App() {
         }
 
         setFamilySnapshot(snapshot);
+        stateRef.current = snapshot.state;
         setState(snapshot.state);
 
         // Role alignment for separate devices
@@ -220,7 +225,8 @@ export default function App() {
     updater: (prev: AppState) => AppState,
     mutationScope: 'parent' | 'teen'
   ) => {
-    const nextState = updater(state);
+    const nextState = updater(stateRef.current);
+    stateRef.current = nextState;
     setState(nextState);
 
     if (isCloudConnected && familySnapshot) {
@@ -455,7 +461,9 @@ export default function App() {
     if (role === 'teen') {
       if (isCloudOwner) {
         setRole('parent');
-        setActiveTab('approvals');
+        if (activeTab !== 'settings') {
+          setActiveTab('approvals');
+        }
       } else {
         setIsPinModalOpen(true);
       }
@@ -471,7 +479,9 @@ export default function App() {
   const handlePinSuccess = () => {
     setIsPinModalOpen(false);
     setRole('parent');
-    setActiveTab('approvals');
+    if (activeTab !== 'settings') {
+      setActiveTab('approvals');
+    }
   };
 
   // Teen Actions
@@ -847,10 +857,15 @@ export default function App() {
     );
   };
 
-  const handleUpdateGoal = (phoneModel: string, targetNok: number) => {
+  const handleUpdateSettings = (
+    phoneModel: string,
+    targetNok: number,
+    newPin?: string
+  ) => {
     void commitState(
       (prev) => ({
         ...prev,
+        parentPin: newPin ?? prev.parentPin,
         goal: {
           ...prev.goal,
           phoneModel,
@@ -861,36 +876,52 @@ export default function App() {
     );
   };
 
-  const handleUpdatePin = (newPin: string) => {
+  const handleClearAllData = () => {
+    if (isCloudConnected && !isCloudOwner) return;
+
+    triggeredRemindersRef.current.clear();
+    lastSeenNotifIdRef.current = null;
+    lastEarnedRef.current = 0;
+    setSelectedJobIds([]);
+    setEditingJob(null);
+    setCelebration(null);
+    setActivePushBanner(null);
+
     void commitState(
       (prev) => ({
         ...prev,
-        parentPin: newPin,
+        goal: {
+          ...prev.goal,
+          earnedSelfNok: 0,
+        },
+        jobs: [],
+        history: [],
+        notifications: [],
       }),
       'parent'
     );
   };
 
   const handleResetDemoData = () => {
-    if (isCloudConnected) {
-      if (!isCloudOwner) return;
-      const fresh = createDefaultState();
-      lastSeenNotifIdRef.current = fresh.notifications[0]?.id ?? null;
-      lastEarnedRef.current = fresh.goal.earnedSelfNok;
-      void commitState(() => fresh, 'parent');
-      setEditingJob(null);
-      setCelebration(null);
-      setActivePushBanner(null);
-      return;
-    }
+    if (isCloudConnected && !isCloudOwner) return;
 
-    const fresh = resetAppState();
-    setState(fresh);
-    setRole('teen');
-    setActiveTab('board');
+    const fresh = createDefaultState();
+    triggeredRemindersRef.current.clear();
+    lastSeenNotifIdRef.current = fresh.notifications[0]?.id ?? null;
+    lastEarnedRef.current = fresh.goal.earnedSelfNok;
+    setSelectedJobIds([]);
     setEditingJob(null);
     setCelebration(null);
     setActivePushBanner(null);
+
+    if (isCloudConnected) {
+      void commitState(() => fresh, 'parent');
+      return;
+    }
+
+    const localFresh = resetAppState();
+    stateRef.current = localFresh;
+    setState(localFresh);
   };
 
   const handleMarkNotificationRead = (id: string) => {
@@ -1537,6 +1568,7 @@ export default function App() {
                 goal={state.goal}
                 parentPin={state.parentPin}
                 canUnlockParent={canUnlockParent}
+                canManageData={canManageData}
                 cloudSyncNode={
                   <CloudSyncPanel
                     user={user}
@@ -1551,10 +1583,10 @@ export default function App() {
                     onLeaveFamily={handleLeaveFamily}
                   />
                 }
-                onUpdateGoal={handleUpdateGoal}
-                onUpdatePin={handleUpdatePin}
+                onUpdateSettings={handleUpdateSettings}
+                onClearAllData={handleClearAllData}
                 onResetDemoData={handleResetDemoData}
-                onRequestParentUnlock={() => setIsPinModalOpen(true)}
+                onRequestParentUnlock={handleSwitchRoleClick}
               />
             )}
           </div>

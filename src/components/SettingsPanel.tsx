@@ -1,5 +1,5 @@
-import { ReactNode, useState } from 'react';
-import { Lock, RotateCcw, Save } from 'lucide-react';
+import { ReactNode, useEffect, useState } from 'react';
+import { Lock, RotateCcw, Save, Trash2 } from 'lucide-react';
 import { SavingsGoal, UserRole } from '../types';
 import { PWAInstallButton } from './PWAInstallButton';
 
@@ -9,8 +9,13 @@ interface SettingsPanelProps {
   parentPin: string;
   cloudSyncNode?: ReactNode;
   canUnlockParent?: boolean;
-  onUpdateGoal: (phoneModel: string, targetNok: number) => void;
-  onUpdatePin: (newPin: string) => void;
+  canManageData?: boolean;
+  onUpdateSettings: (
+    phoneModel: string,
+    targetNok: number,
+    newPin?: string
+  ) => void;
+  onClearAllData: () => void;
   onResetDemoData: () => void;
   onRequestParentUnlock: () => void;
 }
@@ -21,8 +26,9 @@ export function SettingsPanel({
   parentPin,
   cloudSyncNode,
   canUnlockParent = true,
-  onUpdateGoal,
-  onUpdatePin,
+  canManageData = true,
+  onUpdateSettings,
+  onClearAllData,
   onResetDemoData,
   onRequestParentUnlock,
 }: SettingsPanelProps) {
@@ -30,21 +36,46 @@ export function SettingsPanel({
   const [targetNok, setTargetNok] = useState(String(goal.targetNok));
   const [newPin, setNewPin] = useState(parentPin);
   const [savedNotice, setSavedNotice] = useState(false);
-  const [confirmReset, setConfirmReset] = useState(false);
+  const [dataActionMode, setDataActionMode] = useState<'none' | 'clear' | 'reset'>('none');
+  const [dataStatusMessage, setDataStatusMessage] = useState<string | null>(null);
+
+  useEffect(() => {
+    setPhoneModel(goal.phoneModel);
+    setTargetNok(String(goal.targetNok));
+  }, [goal.phoneModel, goal.targetNok]);
+
+  useEffect(() => {
+    setNewPin(parentPin);
+  }, [parentPin]);
 
   const handleSaveSettings = (e: React.FormEvent) => {
     e.preventDefault();
-    const cleanModel = phoneModel.trim() || 'Nesten ny iPhone 13 / 14';
-    const cleanTarget = Math.max(500, Math.round(Number(targetNok) || 5000));
+    const cleanModel = phoneModel.trim().slice(0, 80) || 'Nesten ny iPhone 13 / 14';
+    const parsedTarget = Number(targetNok.replace(/\s+/g, '').replace(',', '.'));
+    const cleanTarget = Math.min(
+      100000,
+      Math.max(100, Math.round(Number.isFinite(parsedTarget) && parsedTarget > 0 ? parsedTarget : 5000))
+    );
+    const validPin = /^\d{4}$/.test(newPin) ? newPin : undefined;
 
-    onUpdateGoal(cleanModel, cleanTarget);
-
-    if (/^\d{4}$/.test(newPin)) {
-      onUpdatePin(newPin);
-    }
+    onUpdateSettings(cleanModel, cleanTarget, validPin);
 
     setSavedNotice(true);
-    window.setTimeout(() => setSavedNotice(false), 2400);
+    window.setTimeout(() => setSavedNotice(false), 2600);
+  };
+
+  const handleConfirmClear = () => {
+    onClearAllData();
+    setDataActionMode('none');
+    setDataStatusMessage('Demo-data og saldo er fjernet. Dere starter nå med 0 kr.');
+    window.setTimeout(() => setDataStatusMessage(null), 3500);
+  };
+
+  const handleConfirmReset = () => {
+    onResetDemoData();
+    setDataActionMode('none');
+    setDataStatusMessage('Eksempeloppgaver og demo-data er gjenopprettet.');
+    window.setTimeout(() => setDataStatusMessage(null), 3500);
   };
 
   return (
@@ -63,7 +94,7 @@ export function SettingsPanel({
                   Sparemål og foreldre-innstillinger
                 </h2>
                 <p className="mt-1 text-sm text-slate-400 leading-relaxed">
-                  Lås opp Forelder-visning med PIN-kode for å endre mobilmodell eller målpris.
+                  Lås opp Forelder-visning med PIN-kode for å endre mobilmodell, målpris eller fjerne demo-data.
                 </p>
                 <button
                   type="button"
@@ -102,6 +133,7 @@ export function SettingsPanel({
                 id="settings-model"
                 type="text"
                 required
+                maxLength={80}
                 value={phoneModel}
                 onChange={(e) => setPhoneModel(e.target.value)}
                 className="w-full min-h-[48px] rounded-xl bg-[#0B0F17] border border-slate-700 px-3.5 text-sm text-white focus:outline-none focus:border-emerald-400"
@@ -118,8 +150,9 @@ export function SettingsPanel({
               <input
                 id="settings-target"
                 type="number"
-                min={500}
-                step={100}
+                min={100}
+                max={100000}
+                step={50}
                 required
                 value={targetNok}
                 onChange={(e) => setTargetNok(e.target.value)}
@@ -158,7 +191,7 @@ export function SettingsPanel({
 
             {savedNotice && (
               <span role="status" className="text-xs font-semibold text-emerald-400">
-                Lagret!
+                Sparemål lagret!
               </span>
             )}
           </div>
@@ -167,48 +200,91 @@ export function SettingsPanel({
 
       <PWAInstallButton />
 
-      {/* Demo Data Reset Section */}
-      <div className="rounded-3xl bg-[#131A26] border border-slate-800/90 p-5 sm:p-6">
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+      {/* Clear / Reset Data Section (Parent or Local Mode) */}
+      {canManageData && (
+        <div className="rounded-3xl bg-[#131A26] border border-slate-800/90 p-5 sm:p-6 space-y-4">
           <div>
-            <h3 className="text-sm font-bold text-white">Tilbakestill demo-data</h3>
-            <p className="mt-0.5 text-xs text-slate-400">
-              Gjenopprett standard oppgaver, målpris (5 000 kr) og startsaldo i nettleseren.
+            <h3 className="text-sm font-bold text-white">
+              Fjern demo-data eller start på nytt
+            </h3>
+            <p className="mt-0.5 text-xs text-slate-400 leading-relaxed">
+              Fjern alle eksempeloppgaver, historikk, varsler og startsaldoen (200 kr) slik at dere starter helt fra 0 kr med deres egne oppgaver.
             </p>
           </div>
 
-          {!confirmReset ? (
-            <button
-              type="button"
-              onClick={() => setConfirmReset(true)}
-              className="min-h-[48px] rounded-2xl bg-[#1B2434] hover:bg-slate-700/80 text-slate-200 font-semibold text-sm px-4 inline-flex items-center justify-center gap-2 transition-colors whitespace-nowrap shrink-0"
-            >
-              <RotateCcw className="h-4 w-4" aria-hidden="true" />
-              Tilbakestill demo-data
-            </button>
-          ) : (
-            <div className="flex items-center gap-2 shrink-0">
+          {dataActionMode === 'none' ? (
+            <div className="flex flex-col sm:flex-row gap-2.5">
               <button
                 type="button"
-                onClick={() => {
-                  onResetDemoData();
-                  setConfirmReset(false);
-                }}
-                className="min-h-[48px] rounded-2xl bg-rose-500 hover:bg-rose-400 text-slate-950 font-bold text-sm px-4 transition-colors whitespace-nowrap shrink-0"
+                onClick={() => setDataActionMode('clear')}
+                className="flex-1 min-h-[48px] rounded-2xl bg-rose-500/15 hover:bg-rose-500/25 border border-rose-500/35 text-rose-300 font-bold text-sm px-4 inline-flex items-center justify-center gap-2 transition-colors whitespace-nowrap shrink-0"
               >
-                Bekreft tilbakestilling
+                <Trash2 className="h-4 w-4" aria-hidden="true" />
+                Fjern demo-data (0 kr)
               </button>
+
               <button
                 type="button"
-                onClick={() => setConfirmReset(false)}
-                className="min-h-[48px] rounded-2xl px-3 text-sm text-slate-400 hover:text-white"
+                onClick={() => setDataActionMode('reset')}
+                className="min-h-[48px] rounded-2xl bg-[#1B2434] hover:bg-slate-700/80 text-slate-200 font-semibold text-sm px-4 inline-flex items-center justify-center gap-2 transition-colors whitespace-nowrap shrink-0"
               >
-                Avbryt
+                <RotateCcw className="h-4 w-4" aria-hidden="true" />
+                Gjenopprett demo-data
               </button>
             </div>
+          ) : dataActionMode === 'clear' ? (
+            <div className="rounded-2xl bg-rose-500/10 border border-rose-500/30 p-4 space-y-3">
+              <p className="text-xs font-medium text-rose-200 leading-relaxed">
+                Dette fjerner alle oppgaver, historikk, varsler og setter opptjent beløp til 0 kr (sparemålet beholdes). Vil du fortsette?
+              </p>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={handleConfirmClear}
+                  className="min-h-[46px] rounded-xl bg-rose-500 hover:bg-rose-400 text-slate-950 font-bold text-sm px-4 transition-colors whitespace-nowrap shrink-0"
+                >
+                  Ja, fjern alt (start på 0 kr)
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setDataActionMode('none')}
+                  className="min-h-[46px] rounded-xl px-4 text-sm text-slate-300 hover:text-white hover:bg-slate-800 transition-colors"
+                >
+                  Avbryt
+                </button>
+              </div>
+            </div>
+          ) : (
+            <div className="rounded-2xl bg-[#0B0F17] border border-slate-800 p-4 space-y-3">
+              <p className="text-xs font-medium text-slate-300 leading-relaxed">
+                Dette legger inn de 4 eksempeloppgavene og 200 kr i demo-saldo på nytt.
+              </p>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={handleConfirmReset}
+                  className="min-h-[46px] rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold text-sm px-4 transition-colors whitespace-nowrap shrink-0"
+                >
+                  Bekreft demo-data
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setDataActionMode('none')}
+                  className="min-h-[46px] rounded-xl px-4 text-sm text-slate-300 hover:text-white hover:bg-slate-800 transition-colors"
+                >
+                  Avbryt
+                </button>
+              </div>
+            </div>
+          )}
+
+          {dataStatusMessage && (
+            <p role="status" className="text-xs font-semibold text-emerald-400">
+              {dataStatusMessage}
+            </p>
           )}
         </div>
-      </div>
+      )}
     </div>
   );
 }
