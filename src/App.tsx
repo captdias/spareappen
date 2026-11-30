@@ -59,6 +59,10 @@ import { CelebrationToast } from './components/CelebrationToast';
 import { NotificationBell } from './components/NotificationBell';
 import { NotificationsView } from './components/NotificationsView';
 import { CloudSyncPanel } from './components/CloudSyncPanel';
+import {
+  playNotificationChime,
+  showSystemNotification,
+} from './utils/notifications';
 
 export default function App() {
   const [state, setState] = useState<AppState>(() => loadAppState());
@@ -184,6 +188,12 @@ export default function App() {
         ) {
           lastSeenNotifIdRef.current = newestNotif.id;
           setActivePushBanner(newestNotif);
+          playNotificationChime();
+          void showSystemNotification(
+            newestNotif.title,
+            newestNotif.message,
+            newestNotif.id
+          );
         }
 
         if (
@@ -350,21 +360,8 @@ export default function App() {
 
       lastSeenNotifIdRef.current = notif.id;
       setActivePushBanner(notif);
-
-      if (
-        typeof window !== 'undefined' &&
-        'Notification' in window &&
-        window.Notification.permission === 'granted'
-      ) {
-        try {
-          new window.Notification(notif.title, {
-            body: notif.message,
-            icon: `${import.meta.env.BASE_URL}apple-touch-icon.png`,
-          });
-        } catch {
-          // Ignore browser Notification runtime errors on iOS Safari contexts
-        }
-      }
+      playNotificationChime();
+      void showSystemNotification(notif.title, notif.message, notif.id);
 
       const dueSet = new Set(dueJobs.map((j) => j.id));
       void commitState(
@@ -1014,6 +1011,8 @@ export default function App() {
 
     lastSeenNotifIdRef.current = notif.id;
     setActivePushBanner(notif);
+    playNotificationChime();
+    void showSystemNotification(notif.title, notif.message, notif.id);
     void commitState(
       (prev) => ({
         ...prev,

@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import {
   AlarmClock,
+  AlertCircle,
   Bell,
   BellRing,
   CalendarCheck2,
@@ -10,10 +11,16 @@ import {
   MessageSquareWarning,
   PlayCircle,
   Send,
+  Smartphone,
   Trash2,
 } from 'lucide-react';
 import { AppNotification } from '../types';
 import { formatRelativeTimeNb } from '../utils/storage';
+import {
+  isIosSafariNotStandalone,
+  playNotificationChime,
+  showSystemNotification,
+} from '../utils/notifications';
 
 interface NotificationsViewProps {
   notifications: AppNotification[];
@@ -80,16 +87,43 @@ export function NotificationsView({
       ? window.Notification.permission
       : 'unsupported'
   );
+  const [permissionFeedback, setPermissionFeedback] = useState<string | null>(
+    null
+  );
 
   const unreadCount = notifications.filter((n) => !n.read).length;
+  const iosNeedsHomeScreen = isIosSafariNotStandalone();
 
   const handleRequestPermission = async () => {
-    if (typeof window === 'undefined' || !('Notification' in window)) return;
+    if (typeof window === 'undefined' || !('Notification' in window)) {
+      setBrowserPermission('unsupported');
+      return;
+    }
+
     try {
       const result = await window.Notification.requestPermission();
       setBrowserPermission(result);
+      if (result === 'granted') {
+        playNotificationChime();
+        const delivered = await showSystemNotification(
+          'MobilMålet',
+          'Systemvarsler er nå aktivert! Du får pling og varsel når oppgaver velges, varsles eller godkjennes.',
+          'mobilmalet-welcome'
+        );
+        setPermissionFeedback(
+          delivered
+            ? 'Test-pling sendt til telefonen.'
+            : 'Systemvarsler aktivert i nettleseren.'
+        );
+      } else if (result === 'denied') {
+        setPermissionFeedback(
+          'Varsler ble avslått. Du kan åpne dem igjen i telefonens innstillinger.'
+        );
+      }
     } catch {
-      // Ignore permission rejection in unsupported contexts
+      setPermissionFeedback(
+        'Kunne ikke be om varslingstilgang i denne nettleseren.'
+      );
     }
   };
 
@@ -143,9 +177,30 @@ export function NotificationsView({
             </button>
           )}
           {browserPermission === 'granted' && (
-            <div className="flex-1 min-h-[44px] px-3.5 rounded-2xl bg-emerald-500/10 border border-emerald-500/25 text-emerald-300 text-xs font-medium inline-flex items-center gap-2">
+            <div className="flex-1 min-h-[44px] px-3.5 py-2 rounded-2xl bg-emerald-500/10 border border-emerald-500/25 text-emerald-300 text-xs font-medium inline-flex items-center gap-2">
               <BellRing className="h-4 w-4 shrink-0" aria-hidden="true" />
-              Systemvarsler er aktivert for påminnelser
+              <span>
+                Systemvarsler er aktivert
+                {permissionFeedback ? ` · ${permissionFeedback}` : ''}
+              </span>
+            </div>
+          )}
+          {browserPermission === 'denied' && (
+            <div className="flex-1 min-h-[44px] px-3.5 py-2.5 rounded-2xl bg-rose-500/10 border border-rose-500/25 text-rose-200 text-xs leading-relaxed flex items-start gap-2">
+              <AlertCircle className="h-4 w-4 text-rose-400 shrink-0 mt-0.5" aria-hidden="true" />
+              <span>
+                Systemvarsler er blokkert. Gå til Innstillinger → MobilMålet / Safari → Varsler for å slå dem på.
+              </span>
+            </div>
+          )}
+          {browserPermission === 'unsupported' && (
+            <div className="flex-1 min-h-[44px] px-3.5 py-2.5 rounded-2xl bg-amber-500/10 border border-amber-500/25 text-amber-200 text-xs leading-relaxed flex items-start gap-2">
+              <Smartphone className="h-4 w-4 text-amber-400 shrink-0 mt-0.5" aria-hidden="true" />
+              <span>
+                {iosNeedsHomeScreen
+                  ? 'På iPhone må du først trykke Del → «Legg til på Hjem-skjerm» og åpne appen derfra for å slå på systemvarsler.'
+                  : 'Nettleseren støtter ikke systemvarsler. Du får likevel varsler inne i appen.'}
+              </span>
             </div>
           )}
 
@@ -158,6 +213,10 @@ export function NotificationsView({
             Test push-varsel
           </button>
         </div>
+
+        <p className="text-[11px] text-slate-400 leading-relaxed">
+          Når systemvarsler er på, får du pling og varsel når appen er åpen eller installert på Hjem-skjermen. For garantert låseskjerm-varsel selv om appen er helt lukket, trykk «iPhone-varsel (.ics)» på valgte oppgaver.
+        </p>
       </section>
 
       {/* Notification List */}
