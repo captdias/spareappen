@@ -20,6 +20,7 @@ import {
   isIosSafariNotStandalone,
   playNotificationChime,
   showSystemNotification,
+  unlockNotificationAudio,
 } from '../utils/notifications';
 
 interface NotificationsViewProps {
@@ -95,8 +96,12 @@ export function NotificationsView({
   const iosNeedsHomeScreen = isIosSafariNotStandalone();
 
   const handleRequestPermission = async () => {
+    // Unlock audio synchronously inside click gesture before async permission prompt
+    unlockNotificationAudio();
+
     if (typeof window === 'undefined' || !('Notification' in window)) {
       setBrowserPermission('unsupported');
+      void playNotificationChime();
       return;
     }
 
@@ -104,15 +109,15 @@ export function NotificationsView({
       const result = await window.Notification.requestPermission();
       setBrowserPermission(result);
       if (result === 'granted') {
-        playNotificationChime();
+        const chimePlayed = await playNotificationChime();
         const delivered = await showSystemNotification(
           'MobilMålet',
           'Systemvarsler er nå aktivert! Du får pling og varsel når oppgaver velges, varsles eller godkjennes.',
           'mobilmalet-welcome'
         );
         setPermissionFeedback(
-          delivered
-            ? 'Test-pling sendt til telefonen.'
+          delivered || chimePlayed
+            ? 'Test-pling sendt (sjekk at medievolum er på).'
             : 'Systemvarsler aktivert i nettleseren.'
         );
       } else if (result === 'denied') {
@@ -125,6 +130,10 @@ export function NotificationsView({
         'Kunne ikke be om varslingstilgang i denne nettleseren.'
       );
     }
+  };
+
+  const handleTestPushAndSound = () => {
+    onSimulatePush();
   };
 
   return (
@@ -206,16 +215,16 @@ export function NotificationsView({
 
           <button
             type="button"
-            onClick={onSimulatePush}
+            onClick={handleTestPushAndSound}
             className="min-h-[46px] px-4 rounded-2xl bg-[#1B2434] hover:bg-slate-700/80 text-slate-200 text-xs sm:text-sm font-semibold inline-flex items-center justify-center gap-2 transition-colors whitespace-nowrap shrink-0"
           >
             <Send className="h-4 w-4 text-emerald-400" aria-hidden="true" />
-            Test push-varsel
+            Test varsel og pling
           </button>
         </div>
 
         <p className="text-[11px] text-slate-400 leading-relaxed">
-          Når systemvarsler er på, får du pling og varsel når appen er åpen eller installert på Hjem-skjermen. For garantert låseskjerm-varsel selv om appen er helt lukket, trykk «iPhone-varsel (.ics)» på valgte oppgaver.
+          Når systemvarsler er på, får du pling og varsel når appen er åpen eller installert på Hjem-skjermen (sjekk at medievolum ikke står på 0). For garantert låseskjerm-varsel selv om appen er helt lukket, trykk «iPhone-varsel (.ics)» på valgte oppgaver.
         </p>
       </section>
 

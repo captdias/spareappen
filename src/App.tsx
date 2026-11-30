@@ -60,6 +60,7 @@ import { NotificationBell } from './components/NotificationBell';
 import { NotificationsView } from './components/NotificationsView';
 import { CloudSyncPanel } from './components/CloudSyncPanel';
 import {
+  installAudioUnlockListeners,
   playNotificationChime,
   showSystemNotification,
 } from './utils/notifications';
@@ -106,6 +107,11 @@ export default function App() {
   );
   const canUnlockParent = !isCloudConnected || isCloudOwner;
   const canManageData = isCloudConnected ? isCloudOwner : true;
+
+  // Unlock mobile/Safari audio on first user interaction
+  useEffect(() => {
+    return installAudioUnlockListeners();
+  }, []);
 
   // Save local fallback state only when not using cloud workspace
   useEffect(() => {
@@ -188,7 +194,7 @@ export default function App() {
         ) {
           lastSeenNotifIdRef.current = newestNotif.id;
           setActivePushBanner(newestNotif);
-          playNotificationChime();
+          void playNotificationChime();
           void showSystemNotification(
             newestNotif.title,
             newestNotif.message,
@@ -360,7 +366,7 @@ export default function App() {
 
       lastSeenNotifIdRef.current = notif.id;
       setActivePushBanner(notif);
-      playNotificationChime();
+      void playNotificationChime();
       void showSystemNotification(notif.title, notif.message, notif.id);
 
       const dueSet = new Set(dueJobs.map((j) => j.id));
@@ -1011,7 +1017,7 @@ export default function App() {
 
     lastSeenNotifIdRef.current = notif.id;
     setActivePushBanner(notif);
-    playNotificationChime();
+    void playNotificationChime();
     void showSystemNotification(notif.title, notif.message, notif.id);
     void commitState(
       (prev) => ({
