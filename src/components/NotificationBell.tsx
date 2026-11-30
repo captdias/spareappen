@@ -2,16 +2,13 @@ import { useEffect, useRef, useState } from 'react';
 import {
   Bell,
   CheckCheck,
-  CheckCircle2,
-  Clock,
-  MessageSquareWarning,
-  PlayCircle,
   Send,
   Trash2,
   X,
 } from 'lucide-react';
 import { AppNotification } from '../types';
 import { formatRelativeTimeNb } from '../utils/storage';
+import { renderNotificationKindIcon } from './NotificationsView';
 
 interface NotificationBellProps {
   notifications: AppNotification[];
@@ -65,38 +62,10 @@ export function NotificationBell({
     };
   }, [isOpen]);
 
-  const renderNotificationIcon = (kind: AppNotification['kind']) => {
-    switch (kind) {
-      case 'started':
-        return (
-          <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-sky-500/15 text-sky-400">
-            <PlayCircle className="h-4 w-4" aria-hidden="true" />
-          </div>
-        );
-      case 'approved':
-        return (
-          <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-emerald-500/15 text-emerald-400">
-            <CheckCircle2 className="h-4 w-4" aria-hidden="true" />
-          </div>
-        );
-      case 'pending_approval':
-        return (
-          <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-amber-500/15 text-amber-400">
-            <Clock className="h-4 w-4" aria-hidden="true" />
-          </div>
-        );
-      case 'returned':
-        return (
-          <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-rose-500/15 text-rose-400">
-            <MessageSquareWarning className="h-4 w-4" aria-hidden="true" />
-          </div>
-        );
-    }
-  };
-
   return (
     <>
-      <div ref={containerRef} className="relative">
+      {/* Desktop-only top-bar bell (mobile uses bottom thumb-zone Varsler tab) */}
+      <div ref={containerRef} className="hidden lg:block relative">
         <button
           type="button"
           onClick={() => setIsOpen((prev) => !prev)}
@@ -117,7 +86,7 @@ export function NotificationBell({
           <div
             role="dialog"
             aria-label="Varslingssenter"
-            className="fixed sm:absolute left-3 right-3 sm:left-auto sm:right-0 top-[70px] sm:top-full sm:mt-2 sm:w-[380px] z-50 rounded-3xl bg-[#131A26] border border-slate-700/80 shadow-2xl shadow-black/70 overflow-hidden"
+            className="absolute right-0 top-full mt-2 w-[380px] z-50 rounded-3xl bg-[#131A26] border border-slate-700/80 shadow-2xl shadow-black/70 overflow-hidden"
           >
             {/* Header */}
             <div className="px-4 py-3.5 border-b border-slate-800/90 flex items-center justify-between gap-2">
@@ -168,7 +137,7 @@ export function NotificationBell({
                     Ingen varsler ennå
                   </p>
                   <p className="mt-1 text-xs text-slate-400">
-                    Her dukker meldinger opp når oppdrag sendes inn eller godkjennes.
+                    Her dukker meldinger opp når oppgaver velges, varsles eller godkjennes.
                   </p>
                 </div>
               ) : (
@@ -185,7 +154,7 @@ export function NotificationBell({
                       !item.read ? 'bg-emerald-500/[0.04]' : ''
                     }`}
                   >
-                    {renderNotificationIcon(item.kind)}
+                    {renderNotificationKindIcon(item.kind)}
 
                     <div className="min-w-0 flex-1">
                       <div className="flex items-start justify-between gap-2">
@@ -230,31 +199,41 @@ export function NotificationBell({
         )}
       </div>
 
-      {/* Simulated Push Notification Banner (Top Float) */}
+      {/* Floating Push Notification Banner (Bottom Thumb Zone on Mobile, Top-Right on Desktop) */}
       {activePushBanner && (
         <div
           role="status"
           aria-live="polite"
-          className="fixed top-3 left-3 right-3 sm:left-auto sm:right-5 sm:w-[390px] z-50 animate-push-banner"
+          className="fixed bottom-20 left-3 right-3 sm:left-auto sm:right-5 sm:w-[390px] lg:top-4 lg:bottom-auto z-50 animate-push-banner"
         >
-          <div className="rounded-2xl bg-[#162030]/95 backdrop-blur-md border border-slate-700 p-3.5 shadow-2xl shadow-black/70 flex items-start gap-3">
-            {renderNotificationIcon(activePushBanner.kind)}
-            <div className="min-w-0 flex-1">
-              <p className="text-[11px] font-medium text-slate-400">
-                MobilMålet · Push-varsel
-              </p>
-              <p className="mt-0.5 text-xs font-bold text-white">
-                {activePushBanner.title}
-              </p>
-              <p className="mt-0.5 text-xs text-slate-300 leading-snug">
-                {activePushBanner.message}
-              </p>
-            </div>
+          <div className="rounded-2xl bg-[#162030]/95 backdrop-blur-md border border-slate-700 p-3 shadow-2xl shadow-black/70 flex items-start gap-2.5">
+            <button
+              type="button"
+              onClick={() => {
+                onMarkAsRead(activePushBanner.id);
+                onNotificationClick(activePushBanner);
+                onDismissBanner();
+              }}
+              className="flex-1 min-w-0 text-left flex items-start gap-3 rounded-xl p-1 -m-0.5 hover:bg-white/[0.03] transition-colors"
+            >
+              {renderNotificationKindIcon(activePushBanner.kind)}
+              <div className="min-w-0 flex-1">
+                <p className="text-[11px] font-medium text-emerald-400">
+                  MobilMålet · Trykk for å åpne
+                </p>
+                <p className="mt-0.5 text-xs font-bold text-white">
+                  {activePushBanner.title}
+                </p>
+                <p className="mt-0.5 text-xs text-slate-300 leading-snug">
+                  {activePushBanner.message}
+                </p>
+              </div>
+            </button>
             <button
               type="button"
               onClick={onDismissBanner}
               aria-label="Lukk push-varsel"
-              className="min-h-[36px] min-w-[36px] -mr-1 -mt-1 flex items-center justify-center rounded-xl text-slate-400 hover:text-white hover:bg-slate-800 transition-colors"
+              className="min-h-[44px] min-w-[44px] -mr-1 -my-1 flex items-center justify-center rounded-xl text-slate-400 hover:text-white hover:bg-slate-800 transition-colors shrink-0"
             >
               <X className="h-4 w-4" aria-hidden="true" />
             </button>

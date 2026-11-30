@@ -1,22 +1,35 @@
 import { useState } from 'react';
 import {
+  AlarmClock,
+  CalendarPlus,
   Check,
   ChevronDown,
   ChevronUp,
   Clock,
+  Lock,
   MessageSquareWarning,
+  Pencil,
+  Play,
+  RotateCcw,
   Send,
   Trash2,
-  RotateCcw,
-  Pencil,
 } from 'lucide-react';
 import { Job, UserRole } from '../types';
-import { formatNok } from '../utils/storage';
+import {
+  downloadCalendarReminderIcs,
+  formatNok,
+  formatScheduledTimeNb,
+  toLocalDateTimeInputValue,
+} from '../utils/storage';
 
 interface JobCardProps {
   job: Job;
   role: UserRole;
+  isSelected?: boolean;
+  onToggleSelect?: (jobId: string) => void;
   onClaim?: (jobId: string) => void;
+  onStartPlanned?: (jobId: string) => void;
+  onReschedule?: (jobId: string, scheduledIso: string) => void;
   onRelease?: (jobId: string) => void;
   onToggleChecklist?: (jobId: string, itemId: string) => void;
   onSubmitForApproval?: (jobId: string) => void;
@@ -35,7 +48,11 @@ const QUICK_FEEDBACK_SUGGESTIONS = [
 export function JobCard({
   job,
   role,
+  isSelected = false,
+  onToggleSelect,
   onClaim,
+  onStartPlanned,
+  onReschedule,
   onRelease,
   onToggleChecklist,
   onSubmitForApproval,
@@ -45,12 +62,21 @@ export function JobCard({
   onEdit,
 }: JobCardProps) {
   const [expandedPreview, setExpandedPreview] = useState(false);
+  const [editingTime, setEditingTime] = useState(false);
+  const [timeInputValue, setTimeInputValue] = useState(() =>
+    toLocalDateTimeInputValue(job.scheduledFor || new Date().toISOString())
+  );
   const [returnMode, setReturnMode] = useState(false);
   const [commentText, setCommentText] = useState('');
 
   const checkedCount = job.checklist.filter((item) => item.checked).length;
   const totalChecks = job.checklist.length;
   const allChecked = totalChecks > 0 && checkedCount === totalChecks;
+  const isDue = Boolean(
+    job.status === 'planned' &&
+      job.scheduledFor &&
+      new Date(job.scheduledFor).getTime() <= Date.now()
+  );
 
   const handleConfirmReturn = (e: React.FormEvent) => {
     e.preventDefault();
@@ -61,8 +87,25 @@ export function JobCard({
     setReturnMode(false);
   };
 
+  const handleSaveSchedule = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!timeInputValue || !onReschedule) return;
+    const parsed = new Date(timeInputValue);
+    if (Number.isNaN(parsed.getTime())) return;
+    onReschedule(job.id, parsed.toISOString());
+    setEditingTime(false);
+  };
+
   return (
-    <article className="rounded-3xl bg-[#131A26] border border-slate-800/90 p-5 transition-colors">
+    <article
+      className={`rounded-3xl p-5 transition-colors border ${
+        isSelected
+          ? 'bg-emerald-500/[0.07] border-emerald-500/70'
+          : isDue
+            ? 'bg-[#131A26] border-amber-500/60'
+            : 'bg-[#131A26] border-slate-800/90'
+      }`}
+    >
       {/* Header Row */}
       <div className="flex items-start justify-between gap-4">
         <div className="min-w-0 flex-1">
@@ -149,7 +192,25 @@ export function JobCard({
           )}
 
           <div className="mt-3 flex items-center gap-2.5">
-            {role === 'teen' && onClaim && (
+            {role === 'teen' && onToggleSelect && (
+              <button
+                type="button"
+                aria-pressed={isSelected}
+                onClick={() => onToggleSelect(job.id)}
+                className={`flex-1 min-h-[48px] rounded-2xl font-bold text-sm px-5 inline-flex items-center justify-center gap-2 transition-all active:scale-[0.99] whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-400 ${
+                  isSelected
+                    ? 'bg-emerald-500 text-slate-950 hover:bg-emerald-400'
+                    : 'bg-[#1B2434] hover:bg-slate-700/80 text-white border border-slate-700/80'
+                }`}
+              >
+                {isSelected && (
+                  <Check className="h-4 w-4 stroke-[3]" aria-hidden="true" />
+                )}
+                {isSelected ? 'Valgt' : 'Velg oppgave'}
+              </button>
+            )}
+
+            {role === 'teen' && !onToggleSelect && onClaim && (
               <button
                 type="button"
                 onClick={() => onClaim(job.id)}
@@ -189,6 +250,163 @@ export function JobCard({
               </div>
             )}
           </div>
+        </div>
+      )}
+
+      {/* PLANNED STATE (SCHEDULED, CHECKLIST LOCKED UNTIL STARTED) */}
+      {job.status === 'planned' && (
+        <div className="mt-4 space-y-3.5">
+          <div
+            className={`rounded-2xl p-3.5 border flex items-start gap-3 ${
+              isDue
+                ? 'bg-amber-500/12 border-amber-500/40'
+                : 'bg-[#0B0F17]/75 border-slate-800'
+            }`}
+          >
+            <AlarmClock
+              className={`h-5 w-5 shrink-0 mt-0.5 ${
+                isDue ? 'text-amber-400' : 'text-emerald-400'
+              }`}
+              aria-hidden="true"
+            />
+            <div className="min-w-0 flex-1">
+              <p
+                className={`text-xs font-bold ${
+                  isDue ? 'text-amber-300' : 'text-emerald-300'
+                }`}
+              >
+                {isDue
+                  ? 'Tid for å utføre oppgaven!'
+                  : `Planlagt · ${
+                      job.scheduledFor
+                        ? formatScheduledTimeNb(job.scheduledFor)
+                        : 'Ikke satt'
+                    }`}
+              </p>
+              <p className="mt-0.5 text-xs text-slate-300 leading-relaxed">
+                {role === 'teen'
+                  ? isDue
+                    ? 'Trykk «Start oppgaven nå» når du setter i gang eller er ferdig for å huke av sjekklisten.'
+                    : 'Du får et varsel når det er tid for oppgaven. Sjekklisten åpnes først når du starter.'
+                  : `Valgt av ungdom for ${
+                      job.scheduledFor
+                        ? formatScheduledTimeNb(job.scheduledFor)
+                        : 'senere utførelse'
+                    }.`}
+              </p>
+            </div>
+          </div>
+
+          {role === 'teen' && (
+            <div className="flex flex-wrap items-center gap-2">
+              {onReschedule && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setTimeInputValue(
+                      toLocalDateTimeInputValue(
+                        job.scheduledFor || new Date().toISOString()
+                      )
+                    );
+                    setEditingTime((prev) => !prev);
+                  }}
+                  className="min-h-[44px] px-3.5 rounded-xl bg-[#1B2434] hover:bg-slate-700/80 text-slate-200 text-xs font-medium inline-flex items-center gap-1.5 transition-colors whitespace-nowrap"
+                >
+                  <Clock className="h-3.5 w-3.5 text-slate-400" aria-hidden="true" />
+                  {editingTime ? 'Lukk tidspunkt' : 'Endre tid'}
+                </button>
+              )}
+
+              {job.scheduledFor && (
+                <button
+                  type="button"
+                  onClick={() =>
+                    downloadCalendarReminderIcs(
+                      job.title,
+                      job.scheduledFor!,
+                      job.checklist.map((c) => c.label)
+                    )
+                  }
+                  className="min-h-[44px] px-3.5 rounded-xl bg-[#1B2434] hover:bg-slate-700/80 text-slate-200 text-xs font-medium inline-flex items-center gap-1.5 transition-colors whitespace-nowrap"
+                >
+                  <CalendarPlus
+                    className="h-3.5 w-3.5 text-emerald-400"
+                    aria-hidden="true"
+                  />
+                  iPhone-varsel (.ics)
+                </button>
+              )}
+            </div>
+          )}
+
+          {role === 'teen' && editingTime && (
+            <form
+              onSubmit={handleSaveSchedule}
+              className="rounded-2xl bg-[#0B0F17] border border-slate-800 p-3.5 flex flex-col sm:flex-row gap-2.5"
+            >
+              <input
+                type="datetime-local"
+                value={timeInputValue}
+                onChange={(e) => setTimeInputValue(e.target.value)}
+                aria-label="Velg nytt tidspunkt"
+                className="flex-1 min-h-[44px] rounded-xl bg-[#131A26] border border-slate-700 px-3 text-sm text-white focus:outline-none focus:border-emerald-400"
+              />
+              <button
+                type="submit"
+                className="min-h-[44px] px-4 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold text-xs sm:text-sm whitespace-nowrap shrink-0"
+              >
+                Lagre tid
+              </button>
+            </form>
+          )}
+
+          {/* Locked Checklist Preview */}
+          <div className="rounded-2xl bg-[#0B0F17]/70 border border-slate-800/80 p-3.5 space-y-2">
+            <div className="flex items-center gap-1.5 text-xs font-medium text-slate-400">
+              <Lock className="h-3.5 w-3.5 text-slate-500" aria-hidden="true" />
+              <span>Sjekklisten åpnes når du starter oppgaven</span>
+            </div>
+            <ul className="space-y-1.5">
+              {job.checklist.map((item) => (
+                <li
+                  key={item.id}
+                  className="flex items-start gap-2.5 text-sm text-slate-400"
+                >
+                  <span
+                    className="mt-1.5 h-1.5 w-1.5 rounded-full bg-slate-600 shrink-0"
+                    aria-hidden="true"
+                  />
+                  <span>{item.label}</span>
+                </li>
+              ))}
+            </ul>
+          </div>
+
+          {role === 'teen' && (
+            <div className="flex flex-col sm:flex-row gap-2.5">
+              {onStartPlanned && (
+                <button
+                  type="button"
+                  onClick={() => onStartPlanned(job.id)}
+                  className="flex-1 min-h-[48px] rounded-2xl bg-emerald-500 hover:bg-emerald-400 active:scale-[0.99] text-slate-950 font-bold text-sm px-5 inline-flex items-center justify-center gap-2 transition-all whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-400"
+                >
+                  <Play className="h-4 w-4 fill-current" aria-hidden="true" />
+                  Start oppgaven nå
+                </button>
+              )}
+
+              {onRelease && (
+                <button
+                  type="button"
+                  onClick={() => onRelease(job.id)}
+                  className="min-h-[48px] rounded-2xl bg-[#1B2434] hover:bg-slate-700/80 text-slate-300 font-medium text-sm px-4 flex items-center justify-center gap-1.5 transition-colors whitespace-nowrap shrink-0"
+                >
+                  <RotateCcw className="h-4 w-4" aria-hidden="true" />
+                  Legg tilbake
+                </button>
+              )}
+            </div>
+          )}
         </div>
       )}
 

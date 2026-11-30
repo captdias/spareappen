@@ -48,6 +48,8 @@ function sanitizeJobs(jobs: Job[]): Job[] {
     };
     if (job.parentComment) clean.parentComment = job.parentComment.slice(0, 300);
     if (job.claimedAt) clean.claimedAt = job.claimedAt;
+    if (job.scheduledFor) clean.scheduledFor = job.scheduledFor;
+    if (typeof job.reminderSent === 'boolean') clean.reminderSent = job.reminderSent;
     if (job.submittedAt) clean.submittedAt = job.submittedAt;
     return clean;
   });

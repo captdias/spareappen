@@ -7,6 +7,8 @@ import {
 } from 'firebase/auth';
 import {
   BadgeCheck,
+  Bell,
+  CalendarClock,
   CheckSquare,
   ClipboardList,
   Cloud,
@@ -14,6 +16,7 @@ import {
   Lock,
   SlidersHorizontal,
   UserCheck,
+  X,
 } from 'lucide-react';
 import { auth, googleProvider } from './firebase';
 import {
@@ -36,11 +39,14 @@ import {
   UserRole,
 } from './types';
 import {
+  createPresetScheduleIso,
   formatNok,
+  formatScheduledTimeNb,
   generateId,
   loadAppState,
   resetAppState,
   saveAppState,
+  toLocalDateTimeInputValue,
 } from './utils/storage';
 import { createDefaultState } from './data/defaultData';
 import { SavingsDashboard } from './components/SavingsDashboard';
@@ -51,6 +57,7 @@ import { SettingsPanel } from './components/SettingsPanel';
 import { PinModal } from './components/PinModal';
 import { CelebrationToast } from './components/CelebrationToast';
 import { NotificationBell } from './components/NotificationBell';
+import { NotificationsView } from './components/NotificationsView';
 import { CloudSyncPanel } from './components/CloudSyncPanel';
 
 export default function App() {
@@ -62,6 +69,15 @@ export default function App() {
   const [celebration, setCelebration] = useState<CelebrationData | null>(null);
   const [activePushBanner, setActivePushBanner] =
     useState<AppNotification | null>(null);
+
+  // Teen multi-select & scheduling state
+  const [selectedJobIds, setSelectedJobIds] = useState<string[]>([]);
+  const [schedulePreset, setSchedulePreset] = useState<
+    'today' | 'tomorrow' | 'weekend' | 'custom'
+  >('today');
+  const [customScheduleInput, setCustomScheduleInput] = useState(() =>
+    toLocalDateTimeInputValue(createPresetScheduleIso('today'))
+  );
 
   // Firebase Auth & Realtime Family Sync State
   const [user, setUser] = useState<User | null>(null);
@@ -75,6 +91,7 @@ export default function App() {
   const lastSeenNotifIdRef = useRef<string | null>(null);
   const lastEarnedRef = useRef<number | null>(null);
   const isInitialSnapshotRef = useRef(true);
+  const triggeredRemindersRef = useRef<Set<string>>(new Set());
 
   const isCloudConnected = Boolean(user && familySnapshot);
   const isCloudOwner = Boolean(
@@ -241,6 +258,11 @@ export default function App() {
     [state.jobs]
   );
 
+  const plannedJobs = useMemo(
+    () => state.jobs.filter((j) => j.status === 'planned'),
+    [state.jobs]
+  );
+
   const teenActiveJobs = useMemo(
     () => state.jobs.filter((j) => j.status === 'active'),
     [state.jobs]
@@ -257,6 +279,97 @@ export default function App() {
         .length,
     [state.jobs]
   );
+
+  const unreadNotificationsCount = useMemo(
+    () => state.notifications.filter((n) => !n.read).length,
+    [state.notifications]
+  );
+
+  const selectedAvailableJobs = useMemo(
+    () =>
+      availableJobs.filter((job) => selectedJobIds.includes(job.id)),
+    [availableJobs, selectedJobIds]
+  );
+
+  const selectedTotalNok = useMemo(
+    () =>
+      selectedAvailableJobs.reduce((sum, job) => sum + job.payoutNok, 0),
+    [selectedAvailableJobs]
+  );
+
+  // Keep selectedJobIds clean if jobs change remotely or get removed
+  useEffect(() => {
+    setSelectedJobIds((prev) =>
+      prev.filter((id) => availableJobs.some((j) => j.id === id))
+    );
+  }, [availableJobs]);
+
+  // Scheduled execution reminder checker (runs immediately & every 15 seconds)
+  useEffect(() => {
+    const shouldCheckReminders = isCloudConnected
+      ? !isCloudOwner
+      : role === 'teen';
+    if (!shouldCheckReminders) return;
+
+    const checkDueReminders = () => {
+      const now = Date.now();
+      const dueJobs = state.jobs.filter(
+        (job) =>
+          job.status === 'planned' &&
+          !job.reminderSent &&
+          job.scheduledFor &&
+          new Date(job.scheduledFor).getTime() <= now &&
+          !triggeredRemindersRef.current.has(job.id)
+      );
+
+      if (dueJobs.length === 0) return;
+
+      dueJobs.forEach((job) => triggeredRemindersRef.current.add(job.id));
+
+      const titles = dueJobs.map((j) => j.title).join(', ');
+      const notif = buildNotification(
+        'reminder',
+        dueJobs.length === 1
+          ? 'Påminnelse: Tid for oppgave'
+          : `Påminnelse: Tid for ${dueJobs.length} oppgaver`,
+        `${titles} skal utføres nå. Trykk for å starte og åpne sjekklisten.`
+      );
+
+      lastSeenNotifIdRef.current = notif.id;
+      setActivePushBanner(notif);
+
+      if (
+        typeof window !== 'undefined' &&
+        'Notification' in window &&
+        window.Notification.permission === 'granted'
+      ) {
+        try {
+          new window.Notification(notif.title, {
+            body: notif.message,
+            icon: `${import.meta.env.BASE_URL}apple-touch-icon.png`,
+          });
+        } catch {
+          // Ignore browser Notification runtime errors on iOS Safari contexts
+        }
+      }
+
+      const dueSet = new Set(dueJobs.map((j) => j.id));
+      void commitState(
+        (prev) => ({
+          ...prev,
+          jobs: prev.jobs.map((job) =>
+            dueSet.has(job.id) ? { ...job, reminderSent: true } : job
+          ),
+          notifications: [notif, ...prev.notifications].slice(0, 25),
+        }),
+        'teen'
+      );
+    };
+
+    checkDueReminders();
+    const interval = window.setInterval(checkDueReminders, 15000);
+    return () => window.clearInterval(interval);
+  }, [state.jobs, role, isCloudConnected, isCloudOwner]);
 
   // Cloud Auth & Family Handlers
   const handleSignInGoogle = async () => {
@@ -362,6 +475,126 @@ export default function App() {
   };
 
   // Teen Actions
+  const handleToggleSelectJob = (jobId: string) => {
+    setSelectedJobIds((prev) =>
+      prev.includes(jobId) ? prev.filter((id) => id !== jobId) : [...prev, jobId]
+    );
+  };
+
+  const getEffectiveScheduleIso = (): string => {
+    if (schedulePreset === 'custom' && customScheduleInput) {
+      const parsed = new Date(customScheduleInput);
+      if (!Number.isNaN(parsed.getTime())) {
+        return parsed.toISOString();
+      }
+    }
+    return createPresetScheduleIso(
+      schedulePreset === 'custom' ? 'today' : schedulePreset
+    );
+  };
+
+  const handleConfirmSelectedJobs = () => {
+    if (selectedAvailableJobs.length === 0) return;
+
+    const scheduledIso = getEffectiveScheduleIso();
+    const selectedSet = new Set(selectedAvailableJobs.map((j) => j.id));
+    const titles = selectedAvailableJobs.map((j) => j.title).join(', ');
+    const notif = buildNotification(
+      'selected',
+      selectedAvailableJobs.length === 1
+        ? 'Ungdom har valgt oppgave'
+        : `Ungdom har valgt ${selectedAvailableJobs.length} oppgaver`,
+      `${titles} (${formatNok(selectedTotalNok)}) · Planlagt ${formatScheduledTimeNb(scheduledIso)}`
+    );
+
+    lastSeenNotifIdRef.current = notif.id;
+    setActivePushBanner(notif);
+
+    const nowIso = new Date().toISOString();
+    selectedAvailableJobs.forEach((j) =>
+      triggeredRemindersRef.current.delete(j.id)
+    );
+
+    void commitState(
+      (prev) => ({
+        ...prev,
+        jobs: prev.jobs.map((job) =>
+          selectedSet.has(job.id)
+            ? {
+                ...job,
+                status: 'planned',
+                claimedAt: nowIso,
+                scheduledFor: scheduledIso,
+                reminderSent: false,
+                parentComment: undefined,
+                checklist: job.checklist.map((c) => ({ ...c, checked: false })),
+              }
+            : job
+        ),
+        notifications: [notif, ...prev.notifications].slice(0, 25),
+      }),
+      'teen'
+    );
+
+    setSelectedJobIds([]);
+    setActiveTab('mine');
+  };
+
+  const handleStartPlannedJob = (jobId: string) => {
+    const targetJob = state.jobs.find((j) => j.id === jobId);
+    const notif = targetJob
+      ? buildNotification(
+          'started',
+          'Oppgave startet',
+          `${targetJob.title} (${formatNok(targetJob.payoutNok)}) er startet av ungdommen.`
+        )
+      : null;
+
+    if (notif) {
+      lastSeenNotifIdRef.current = notif.id;
+    }
+
+    void commitState(
+      (prev) => ({
+        ...prev,
+        jobs: prev.jobs.map((job) =>
+          job.id === jobId
+            ? {
+                ...job,
+                status: 'active',
+                claimedAt: new Date().toISOString(),
+                parentComment: undefined,
+                checklist: job.checklist.map((c) => ({ ...c, checked: false })),
+              }
+            : job
+        ),
+        notifications: notif
+          ? [notif, ...prev.notifications].slice(0, 25)
+          : prev.notifications,
+      }),
+      'teen'
+    );
+  };
+
+  const handleRescheduleJob = (jobId: string, scheduledIso: string) => {
+    triggeredRemindersRef.current.delete(jobId);
+    void commitState(
+      (prev) => ({
+        ...prev,
+        jobs: prev.jobs.map((job) =>
+          job.id === jobId
+            ? {
+                ...job,
+                scheduledFor: scheduledIso,
+                reminderSent: false,
+              }
+            : job
+        ),
+      }),
+      'teen'
+    );
+  };
+
   const handleClaimJob = (jobId: string) => {
     const targetJob = state.jobs.find((j) => j.id === jobId);
     const notif = targetJob
@@ -401,6 +634,7 @@ export default function App() {
   };
 
   const handleReleaseJob = (jobId: string) => {
+    triggeredRemindersRef.current.delete(jobId);
     void commitState(
       (prev) => ({
         ...prev,
@@ -410,6 +644,8 @@ export default function App() {
                 ...job,
                 status: 'available',
                 claimedAt: undefined,
+                scheduledFor: undefined,
+                reminderSent: undefined,
                 parentComment: undefined,
                 checklist: job.checklist.map((c) => ({ ...c, checked: false })),
               }
@@ -598,6 +834,8 @@ export default function App() {
                 ...job,
                 status: 'available',
                 claimedAt: undefined,
+                scheduledFor: undefined,
+                reminderSent: undefined,
                 submittedAt: undefined,
                 parentComment: undefined,
                 checklist: job.checklist.map((c) => ({ ...c, checked: false })),
@@ -688,18 +926,27 @@ export default function App() {
   };
 
   const handleSimulatePush = () => {
-    const mod = state.notifications.length % 3;
+    const mod = state.notifications.length % 4;
     let notif: AppNotification;
     if (mod === 0) {
       const sampleJob = availableJobs[0];
       notif = buildNotification(
-        'started',
-        'Oppgave startet',
+        'selected',
+        'Ungdom har valgt oppgave',
         sampleJob
-          ? `${sampleJob.title} (${formatNok(sampleJob.payoutNok)}) er tatt av ungdommen.`
-          : 'Lage middag til familien (150 kr) er tatt av ungdommen.'
+          ? `${sampleJob.title} (${formatNok(sampleJob.payoutNok)}) · Planlagt I dag kl. 17:00`
+          : 'Støvsuge stue og gang (100 kr) · Planlagt I dag kl. 17:00'
       );
     } else if (mod === 1) {
+      const sampleJob = plannedJobs[0] ?? availableJobs[0];
+      notif = buildNotification(
+        'reminder',
+        'Påminnelse: Tid for oppgave',
+        sampleJob
+          ? `${sampleJob.title} skal utføres nå. Trykk for å starte og åpne sjekklisten.`
+          : 'Lage middag til familien skal utføres nå. Trykk for å starte og åpne sjekklisten.'
+      );
+    } else if (mod === 2) {
       const sampleJob = pendingJobs[0] ?? availableJobs[0];
       notif = buildNotification(
         'pending_approval',
@@ -728,9 +975,17 @@ export default function App() {
   };
 
   const handleNotificationClick = (notification: AppNotification) => {
-    if (notification.kind === 'pending_approval' || notification.kind === 'started') {
+    if (notification.kind === 'reminder') {
+      setActiveTab(role === 'teen' ? 'mine' : 'approvals');
+    } else if (
+      notification.kind === 'selected' ||
+      notification.kind === 'pending_approval' ||
+      notification.kind === 'started'
+    ) {
       if (role === 'parent') {
         setActiveTab('approvals');
+      } else if (notification.kind === 'selected') {
+        setActiveTab('mine');
       } else if (canUnlockParent) {
         setIsPinModalOpen(true);
       } else {
@@ -755,8 +1010,14 @@ export default function App() {
           {
             id: 'mine',
             label: 'Mine oppdrag',
-            mobileLabel: 'Aktive',
-            count: teenActiveJobs.length + pendingJobs.length,
+            mobileLabel: 'Mine',
+            count: plannedJobs.length + teenActiveJobs.length + pendingJobs.length,
+          },
+          {
+            id: 'notifications',
+            label: 'Varsler',
+            mobileLabel: 'Varsler',
+            count: unreadNotificationsCount,
           },
           {
             id: 'history',
@@ -783,6 +1044,12 @@ export default function App() {
             count: availableJobs.length,
           },
           {
+            id: 'notifications',
+            label: 'Varsler',
+            mobileLabel: 'Varsler',
+            count: unreadNotificationsCount,
+          },
+          {
             id: 'history',
             label: 'Historikk',
             mobileLabel: 'Historikk',
@@ -802,6 +1069,8 @@ export default function App() {
         return <CheckSquare className="h-5 w-5" aria-hidden="true" />;
       case 'approvals':
         return <BadgeCheck className="h-5 w-5" aria-hidden="true" />;
+      case 'notifications':
+        return <Bell className="h-5 w-5" aria-hidden="true" />;
       case 'history':
         return <History className="h-5 w-5" aria-hidden="true" />;
       case 'settings':
@@ -809,8 +1078,15 @@ export default function App() {
     }
   };
 
+  const hasMultiSelectTray =
+    role === 'teen' && activeTab === 'board' && selectedAvailableJobs.length > 0;
+
   return (
-    <div className="min-h-screen bg-[#0B0F17] text-slate-100 pb-24 lg:pb-12">
+    <div
+      className={`min-h-screen bg-[#0B0F17] text-slate-100 lg:pb-12 ${
+        hasMultiSelectTray ? 'pb-60' : 'pb-24'
+      }`}
+    >
       {/* Top Bar Contract: Brand wordmark — Nav links — 1 Primary Action */}
       <header className="border-b border-slate-800/80 bg-[#0B0F17]/95">
         <div className="max-w-6xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-8">
@@ -958,17 +1234,17 @@ export default function App() {
             {/* TEEN: AVAILABLE JOB BOARD */}
             {role === 'teen' && activeTab === 'board' && (
               <div className="space-y-4">
-                {teenActiveJobs.length > 0 && (
+                {(plannedJobs.length > 0 || teenActiveJobs.length > 0) && (
                   <div className="rounded-2xl bg-[#131A26] border border-slate-800 p-4 flex items-center justify-between gap-3">
                     <p className="text-xs sm:text-sm text-slate-300">
                       Du har{' '}
                       <span className="font-bold text-white tabular-nums">
-                        {teenActiveJobs.length}
+                        {plannedJobs.length + teenActiveJobs.length}
                       </span>{' '}
-                      {teenActiveJobs.length === 1
-                        ? 'aktivt oppdrag'
-                        : 'aktive oppdrag'}{' '}
-                      klart for sjekkliste.
+                      {plannedJobs.length + teenActiveJobs.length === 1
+                        ? 'valgt oppdrag'
+                        : 'valgte oppdrag'}{' '}
+                      under «Mine oppdrag».
                     </p>
                     <button
                       type="button"
@@ -995,58 +1271,164 @@ export default function App() {
                       key={job.id}
                       job={job}
                       role="teen"
+                      isSelected={selectedJobIds.includes(job.id)}
+                      onToggleSelect={handleToggleSelectJob}
                       onClaim={handleClaimJob}
                     />
                   ))
                 )}
+
+                {/* Thumb-zone Multi-select Scheduling Tray */}
+                {hasMultiSelectTray && (
+                  <div className="fixed bottom-16 left-0 right-0 z-30 lg:static lg:z-auto px-3 pb-2 lg:px-0 lg:pb-0">
+                    <div className="max-w-lg mx-auto lg:max-w-none rounded-3xl bg-[#162030]/95 backdrop-blur-md border border-emerald-500/40 p-4 shadow-2xl shadow-black/75 space-y-3">
+                      <div className="flex items-center justify-between gap-2">
+                        <div className="flex items-center gap-2 min-w-0">
+                          <CalendarClock
+                            className="h-4 w-4 text-emerald-400 shrink-0"
+                            aria-hidden="true"
+                          />
+                          <p className="text-xs sm:text-sm font-bold text-white truncate tabular-nums">
+                            {selectedAvailableJobs.length}{' '}
+                            {selectedAvailableJobs.length === 1
+                              ? 'oppgave valgt'
+                              : 'oppgaver valgt'}{' '}
+                            · {formatNok(selectedTotalNok)}
+                          </p>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => setSelectedJobIds([])}
+                          aria-label="Fjern valg"
+                          className="min-h-[36px] px-2.5 rounded-xl text-xs font-medium text-slate-400 hover:text-white hover:bg-slate-800 inline-flex items-center gap-1 transition-colors shrink-0"
+                        >
+                          <X className="h-3.5 w-3.5" aria-hidden="true" />
+                          Nullstill
+                        </button>
+                      </div>
+
+                      <div className="space-y-2">
+                        <p className="text-[11px] font-medium text-slate-300">
+                          Når skal oppgavene utføres? (Du får varsel når det er tid)
+                        </p>
+                        <div className="grid grid-cols-4 gap-1.5">
+                          {(
+                            [
+                              { id: 'today', label: 'I dag 17' },
+                              { id: 'tomorrow', label: 'I morgen 16' },
+                              { id: 'weekend', label: 'Helg' },
+                              { id: 'custom', label: 'Velg tid' },
+                            ] as const
+                          ).map((opt) => (
+                            <button
+                              key={opt.id}
+                              type="button"
+                              onClick={() => setSchedulePreset(opt.id)}
+                              className={`min-h-[40px] px-2 rounded-xl text-xs font-semibold transition-colors whitespace-nowrap ${
+                                schedulePreset === opt.id
+                                  ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/50'
+                                  : 'bg-[#0B0F17]/80 text-slate-300 border border-slate-800 hover:border-slate-700'
+                              }`}
+                            >
+                              {opt.label}
+                            </button>
+                          ))}
+                        </div>
+
+                        {schedulePreset === 'custom' && (
+                          <input
+                            type="datetime-local"
+                            value={customScheduleInput}
+                            onChange={(e) => setCustomScheduleInput(e.target.value)}
+                            aria-label="Velg tidspunkt for utførelse"
+                            className="w-full min-h-[44px] rounded-xl bg-[#0B0F17] border border-slate-700 px-3 text-sm text-white focus:outline-none focus:border-emerald-400"
+                          />
+                        )}
+                      </div>
+
+                      <button
+                        type="button"
+                        onClick={handleConfirmSelectedJobs}
+                        className="w-full min-h-[48px] rounded-2xl bg-emerald-500 hover:bg-emerald-400 active:scale-[0.99] text-slate-950 font-bold text-sm px-5 transition-all whitespace-nowrap"
+                      >
+                        Bekreft valg &amp; varsle forelder
+                      </button>
+                    </div>
+                  </div>
+                )}
               </div>
             )}
 
-            {/* TEEN: MY ACTIVE & PENDING JOBS */}
+            {/* TEEN: MY PLANNED, ACTIVE & PENDING JOBS */}
             {role === 'teen' && activeTab === 'mine' && (
               <div className="space-y-6">
-                <section aria-label="Mine aktive oppdrag" className="space-y-4">
-                  {teenActiveJobs.length === 0 && pendingJobs.length === 0 ? (
-                    <div className="rounded-3xl bg-[#131A26] border border-slate-800/90 p-8 text-center">
-                      <p className="text-sm font-semibold text-white">
-                        Du har ingen aktive oppdrag ennå
-                      </p>
-                      <p className="mt-1 text-xs text-slate-400">
-                        Velg et oppdrag fra «Ledige oppdrag» når du vil tjene penger til mobilen.
-                      </p>
-                      <button
-                        type="button"
-                        onClick={() => setActiveTab('board')}
-                        className="mt-4 min-h-[44px] rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold text-sm px-5 transition-colors"
-                      >
-                        Se ledige oppdrag
-                      </button>
-                    </div>
-                  ) : (
-                    <>
-                      {teenActiveJobs.map((job) => (
-                        <JobCard
-                          key={job.id}
-                          job={job}
-                          role="teen"
-                          onToggleChecklist={handleToggleChecklist}
-                          onSubmitForApproval={handleSubmitForApproval}
-                          onRelease={handleReleaseJob}
-                        />
-                      ))}
-                    </>
-                  )}
-                </section>
+                {plannedJobs.length === 0 &&
+                teenActiveJobs.length === 0 &&
+                pendingJobs.length === 0 ? (
+                  <div className="rounded-3xl bg-[#131A26] border border-slate-800/90 p-8 text-center">
+                    <p className="text-sm font-semibold text-white">
+                      Du har ingen valgte oppdrag ennå
+                    </p>
+                    <p className="mt-1 text-xs text-slate-400">
+                      Velg en eller flere oppgaver fra «Ledige oppdrag» og sett når du vil gjøre dem.
+                    </p>
+                    <button
+                      type="button"
+                      onClick={() => setActiveTab('board')}
+                      className="mt-4 min-h-[44px] rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold text-sm px-5 transition-colors"
+                    >
+                      Se ledige oppdrag
+                    </button>
+                  </div>
+                ) : (
+                  <>
+                    {teenActiveJobs.length > 0 && (
+                      <section aria-label="Oppdrag under utførelse" className="space-y-3">
+                        <h3 className="text-sm font-semibold text-emerald-400">
+                          Pågår nå · Klar for sjekkliste ({teenActiveJobs.length})
+                        </h3>
+                        {teenActiveJobs.map((job) => (
+                          <JobCard
+                            key={job.id}
+                            job={job}
+                            role="teen"
+                            onToggleChecklist={handleToggleChecklist}
+                            onSubmitForApproval={handleSubmitForApproval}
+                            onRelease={handleReleaseJob}
+                          />
+                        ))}
+                      </section>
+                    )}
 
-                {pendingJobs.length > 0 && (
-                  <section aria-label="Venter på godkjenning" className="space-y-3">
-                    <h3 className="text-sm font-semibold text-slate-400">
-                      Venter på godkjenning ({pendingJobs.length})
-                    </h3>
-                    {pendingJobs.map((job) => (
-                      <JobCard key={job.id} job={job} role="teen" />
-                    ))}
-                  </section>
+                    {plannedJobs.length > 0 && (
+                      <section aria-label="Planlagte oppdrag" className="space-y-3">
+                        <h3 className="text-sm font-semibold text-slate-300">
+                          Planlagt · Venter på utførelse ({plannedJobs.length})
+                        </h3>
+                        {plannedJobs.map((job) => (
+                          <JobCard
+                            key={job.id}
+                            job={job}
+                            role="teen"
+                            onStartPlanned={handleStartPlannedJob}
+                            onReschedule={handleRescheduleJob}
+                            onRelease={handleReleaseJob}
+                          />
+                        ))}
+                      </section>
+                    )}
+
+                    {pendingJobs.length > 0 && (
+                      <section aria-label="Venter på godkjenning" className="space-y-3">
+                        <h3 className="text-sm font-semibold text-slate-400">
+                          Venter på godkjenning ({pendingJobs.length})
+                        </h3>
+                        {pendingJobs.map((job) => (
+                          <JobCard key={job.id} job={job} role="teen" />
+                        ))}
+                      </section>
+                    )}
+                  </>
                 )}
               </div>
             )}
@@ -1073,6 +1455,17 @@ export default function App() {
                       onReturnWithComment={handleReturnWithComment}
                     />
                   ))
+                )}
+
+                {plannedJobs.length > 0 && (
+                  <div className="pt-2 space-y-3">
+                    <h3 className="text-sm font-semibold text-slate-300">
+                      Valgt &amp; planlagt av ungdom ({plannedJobs.length})
+                    </h3>
+                    {plannedJobs.map((job) => (
+                      <JobCard key={job.id} job={job} role="parent" />
+                    ))}
+                  </div>
                 )}
 
                 {teenActiveJobs.length > 0 && (
@@ -1122,6 +1515,18 @@ export default function App() {
               </div>
             )}
 
+            {/* SHARED: NOTIFICATIONS TAB (THUMB ZONE) */}
+            {activeTab === 'notifications' && (
+              <NotificationsView
+                notifications={state.notifications}
+                onMarkAsRead={handleMarkNotificationRead}
+                onMarkAllAsRead={handleMarkAllNotificationsRead}
+                onClearAll={handleClearNotifications}
+                onSimulatePush={handleSimulatePush}
+                onNotificationClick={handleNotificationClick}
+              />
+            )}
+
             {/* SHARED: HISTORY LOG */}
             {activeTab === 'history' && <HistoryList history={state.history} />}
 
@@ -1161,7 +1566,7 @@ export default function App() {
         aria-label="Mobilnavigasjon"
         className="fixed bottom-0 left-0 right-0 z-40 lg:hidden bg-[#0B0F17]/95 backdrop-blur-md border-t border-slate-800"
       >
-        <div className="grid grid-cols-4 h-16 max-w-lg mx-auto">
+        <div className="grid grid-cols-5 h-16 max-w-lg mx-auto">
           {navItems.map((item) => {
             const active = activeTab === item.id;
             return (

@@ -1,8 +1,19 @@
 export type UserRole = 'teen' | 'parent';
 
-export type JobStatus = 'available' | 'active' | 'pending' | 'completed';
+export type JobStatus =
+  | 'available'
+  | 'planned'
+  | 'active'
+  | 'pending'
+  | 'completed';
 
-export type MainTab = 'board' | 'mine' | 'approvals' | 'history' | 'settings';
+export type MainTab =
+  | 'board'
+  | 'mine'
+  | 'approvals'
+  | 'notifications'
+  | 'history'
+  | 'settings';
 
 export interface ChecklistItem {
   id: string;
@@ -20,6 +31,8 @@ export interface Job {
   checklist: ChecklistItem[];
   parentComment?: string;
   claimedAt?: string;
+  scheduledFor?: string;
+  reminderSent?: boolean;
   submittedAt?: string;
 }
 
@@ -37,6 +50,8 @@ export interface SavingsGoal {
 }
 
 export type NotificationKind =
+  | 'selected'
+  | 'reminder'
   | 'started'
   | 'pending_approval'
   | 'approved'
